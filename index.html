@@ -3,14 +3,21 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, maximum-scale=1.0">
-<title>Тактильная игра — PixiJS</title>
-<script src="https://cdn.jsdelivr.net/npm/pixi.js@8.6.6/dist/pixi.min.js"></script>
+<title>Тактильная игра — Three.js</title>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
 <style>
 * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; user-select:none; }
 body { background:#0b0b10; color:#fff; font-family:system-ui,-apple-system,sans-serif; overflow:hidden; height:100vh; display:flex; flex-direction:column; align-items:center; justify-content:center; }
 .container { position:relative; width:100%; max-width:420px; height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:8px; }
-#pixi-container { position:relative; width:100%; max-height:72vh; aspect-ratio:2/3; border-radius:18px; overflow:hidden; box-shadow:0 0 50px rgba(255,80,160,0.35); background:#111; touch-action:none; }
-#pixi-container canvas { width:100% !important; height:100% !important; display:block; }
+#three-container { position:relative; width:100%; max-height:72vh; aspect-ratio:2/3; border-radius:18px; overflow:hidden; box-shadow:0 0 50px rgba(255,80,160,0.35); background:#111; touch-action:none; }
+#three-container canvas { width:100% !important; height:100% !important; display:block; }
 .reaction-text { position:absolute; bottom:16%; left:50%; transform:translateX(-50%); background:rgba(0,0,0,0.75); padding:10px 18px; border-radius:28px; font-size:1rem; text-align:center; opacity:0; transition:opacity 0.25s; pointer-events:none; max-width:92%; backdrop-filter:blur(6px); border:1px solid rgba(255,140,190,0.35); z-index:20; }
 .reaction-text.show { opacity:1; }
 .arousal-bar-container { width:90%; max-width:340px; margin-top:14px; background:#1a1a24; border-radius:14px; height:12px; overflow:hidden; border:1px solid #333; }
@@ -24,8 +31,8 @@ button:hover { background:#353545; }
 </head>
 <body>
 <div class="container">
-  <div class="hint">PixiJS • Трогай • Вибрация</div>
-  <div id="pixi-container">
+  <div class="hint">Three.js 3D • Трогай • Вибрация</div>
+  <div id="three-container">
     <div class="reaction-text" id="reaction"></div>
   </div>
   <div class="arousal-bar-container">
@@ -38,246 +45,272 @@ button:hover { background:#353545; }
   </div>
 </div>
 
-<script>
-(async () => {
-  const reactionEl = document.getElementById('reaction');
-  const arousalBar = document.getElementById('arousalBar');
-  const statusEl = document.getElementById('status');
-  const soundBtn = document.getElementById('soundBtn');
-  const container = document.getElementById('pixi-container');
+<script type="module">
+import * as THREE from 'three';
 
-  let arousal = 0;
-  let reactionTimeout = null;
-  let soundEnabled = true;
-  let audioCtx = null;
-  let lastVibrate = 0;
-  let lastTouch = 0;
+const reactionEl = document.getElementById('reaction');
+const arousalBar = document.getElementById('arousalBar');
+const statusEl = document.getElementById('status');
+const soundBtn = document.getElementById('soundBtn');
+const container = document.getElementById('three-container');
 
-  // ===== Audio =====
-  function initAudio() {
-    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === 'suspended') audioCtx.resume();
-  }
-  function playTone(freq, duration, type = 'sine', volume = 0.14, slide = 0) {
-    if (!soundEnabled) return;
-    initAudio();
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
-    if (slide) osc.frequency.linearRampToValueAtTime(freq + slide, audioCtx.currentTime + duration);
-    gain.gain.setValueAtTime(volume, audioCtx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
-    osc.connect(gain);
-    gain.connect(audioCtx.destination);
-    osc.start();
-    osc.stop(audioCtx.currentTime + duration);
-  }
-  function playBreath(soft = true) { playTone(soft ? 220 : 280, 0.32, 'sine', soft ? 0.07 : 0.11, soft ? -35 : -70); }
-  function playMoan(intensity = 1) { const base = 180 + intensity * 40; playTone(base, 0.38, 'sine', 0.09 + intensity*0.04, -50 - intensity*20); }
-  function playHeart() { playTone(115, 0.07, 'sine', 0.1); setTimeout(() => playTone(85, 0.1, 'sine', 0.07), 80); }
-  function playClimax() { playTone(300, 0.45, 'sine', 0.14, 70); setTimeout(() => playTone(370, 0.35, 'triangle', 0.11, -90), 140); setTimeout(() => playTone(210, 0.55, 'sine', 0.09, -70), 320); }
-  function playClick() { playTone(580, 0.04, 'sine', 0.05); }
+let arousal = 0;
+let reactionTimeout = null;
+let soundEnabled = true;
+let audioCtx = null;
+let lastVibrate = 0;
+let lastTouch = 0;
 
-  // ===== Haptics =====
-  function vibrate(pattern) {
-    if (!navigator.vibrate) return;
-    const now = Date.now();
-    if (now - lastVibrate < 70) return;
-    lastVibrate = now;
-    try { navigator.vibrate(pattern); } catch(e) {}
-  }
+// ===== Audio =====
+function initAudio() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+}
+function playTone(freq, duration, type = 'sine', volume = 0.14, slide = 0) {
+  if (!soundEnabled) return;
+  initAudio();
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+  if (slide) osc.frequency.linearRampToValueAtTime(freq + slide, audioCtx.currentTime + duration);
+  gain.gain.setValueAtTime(volume, audioCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start();
+  osc.stop(audioCtx.currentTime + duration);
+}
+function playBreath(soft = true) { playTone(soft ? 220 : 280, 0.32, 'sine', soft ? 0.07 : 0.11, soft ? -35 : -70); }
+function playMoan(intensity = 1) { const base = 180 + intensity * 40; playTone(base, 0.38, 'sine', 0.09 + intensity*0.04, -50 - intensity*20); }
+function playHeart() { playTone(115, 0.07, 'sine', 0.1); setTimeout(() => playTone(85, 0.1, 'sine', 0.07), 80); }
+function playClimax() { playTone(300, 0.45, 'sine', 0.14, 70); setTimeout(() => playTone(370, 0.35, 'triangle', 0.11, -90), 140); setTimeout(() => playTone(210, 0.55, 'sine', 0.09, -70), 320); }
+function playClick() { playTone(580, 0.04, 'sine', 0.05); }
 
-  const reactions = {
-    head: ["Ммм... приятно~", "Ты такой нежный...", "Ещё погладь...", "Ах... мне нравится"],
-    breasts: ["А-ах!..", "Ты трогаешь... там...", "Сильнее...", "Мне так хорошо от твоих рук"],
-    body: ["Твои руки такие тёплые...", "Продолжай...", "Я вся дрожу..."],
-    lower: ["Ааах!..", "Там... не останавливайся...", "Я уже вся мокрая...", "Ещё... глубже...", "Я сейчас кончу..."]
-  };
-  const statusMessages = ["Она слегка краснеет...", "Её дыхание учащается...", "Она смотрит на тебя с желанием...", "Она уже сильно возбуждена...", "Она почти на пределе..."];
+// ===== Haptics =====
+function vibrate(pattern) {
+  if (!navigator.vibrate) return;
+  const now = Date.now();
+  if (now - lastVibrate < 70) return;
+  lastVibrate = now;
+  try { navigator.vibrate(pattern); } catch(e) {}
+}
 
-  // ===== PixiJS Setup =====
-  const app = new PIXI.Application();
-  await app.init({
-    background: '#111111',
-    resizeTo: container,
-    antialias: true,
-    resolution: Math.min(window.devicePixelRatio || 1, 2),
-    autoDensity: true
-  });
-  container.appendChild(app.canvas);
+const reactions = {
+  head: ["Ммм... приятно~", "Ты такой нежный...", "Ещё погладь...", "Ах... мне нравится"],
+  breasts: ["А-ах!..", "Ты трогаешь... там...", "Сильнее...", "Мне так хорошо от твоих рук"],
+  body: ["Твои руки такие тёплые...", "Продолжай...", "Я вся дрожу..."],
+  lower: ["Ааах!..", "Там... не останавливайся...", "Я уже вся мокрая...", "Ещё... глубже...", "Я сейчас кончу..."]
+};
+const statusMessages = ["Она слегка краснеет...", "Её дыхание учащается...", "Она смотрит на тебя с желанием...", "Она уже сильно возбуждена...", "Она почти на пределе..."];
 
-  // Load character (using a reliable placeholder + we can swap later)
-  const texture = await PIXI.Assets.load('https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=600&h=900&fit=crop');
-  const girl = new PIXI.Sprite(texture);
-  girl.anchor.set(0.5);
-  girl.eventMode = 'static';
-  girl.cursor = 'pointer';
+// ===== Three.js Setup =====
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x111111);
 
-  function resizeGirl() {
-    const w = app.screen.width;
-    const h = app.screen.height;
-    const scale = Math.max(w / girl.texture.width, h / girl.texture.height);
-    girl.scale.set(scale);
-    girl.x = w / 2;
-    girl.y = h / 2;
-  }
-  resizeGirl();
-  app.stage.addChild(girl);
+const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+camera.position.set(0, 0, 2.8);
 
-  // Simple particle container for hearts / effects
-  const particles = new PIXI.Container();
-  app.stage.addChild(particles);
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(container.clientWidth, container.clientHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+container.appendChild(renderer.domElement);
 
-  // Color filter for arousal feedback
-  const colorMatrix = new PIXI.ColorMatrixFilter();
-  girl.filters = [colorMatrix];
+// Lights
+const ambient = new THREE.AmbientLight(0xffffff, 0.55);
+scene.add(ambient);
+const keyLight = new THREE.DirectionalLight(0xffc0e0, 1.1);
+keyLight.position.set(2, 3, 4);
+scene.add(keyLight);
+const fillLight = new THREE.DirectionalLight(0x88aaff, 0.4);
+fillLight.position.set(-2, 1, 2);
+scene.add(fillLight);
 
-  function getZone(localY, height) {
-    const relY = localY / height;
-    if (relY < 0.22) return 'head';
-    if (relY < 0.48) return 'breasts';
-    if (relY < 0.68) return 'body';
-    return 'lower';
-  }
+// Character plane
+const textureLoader = new THREE.TextureLoader();
+const texture = textureLoader.load('https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=600&h=900&fit=crop', (tex) => {
+  tex.colorSpace = THREE.SRGBColorSpace;
+});
+const geometry = new THREE.PlaneGeometry(1.6, 2.4);
+const material = new THREE.MeshStandardMaterial({
+  map: texture,
+  roughness: 0.7,
+  metalness: 0.05,
+  side: THREE.FrontSide
+});
+const girl = new THREE.Mesh(geometry, material);
+scene.add(girl);
 
-  function showReaction(text) {
-    reactionEl.textContent = text;
-    reactionEl.classList.add('show');
-    clearTimeout(reactionTimeout);
-    reactionTimeout = setTimeout(() => reactionEl.classList.remove('show'), 1700);
-  }
+// Soft rotation target for 3D feel
+let targetRotX = 0;
+let targetRotY = 0;
 
-  function updateArousal(amount) {
-    arousal = Math.min(100, arousal + amount);
-    arousalBar.style.width = arousal + '%';
-    if (arousal < 25) statusEl.textContent = statusMessages[0];
-    else if (arousal < 50) statusEl.textContent = statusMessages[1];
-    else if (arousal < 75) statusEl.textContent = statusMessages[2];
-    else if (arousal < 95) statusEl.textContent = statusMessages[3];
-    else statusEl.textContent = statusMessages[4];
+// Raycaster for precise touch
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
 
-    // Slight color shift with arousal
-    const t = arousal / 100;
-    colorMatrix.brightness(1 + t * 0.08, false);
-    colorMatrix.saturate(1 + t * 0.15, false);
-  }
+function getZoneFromUV(uv) {
+  // uv.y is 0 at bottom, 1 at top in Three.js Plane
+  const relY = 1 - uv.y; // flip so 0 = top (head)
+  if (relY < 0.22) return 'head';
+  if (relY < 0.48) return 'breasts';
+  if (relY < 0.68) return 'body';
+  return 'lower';
+}
 
-  function spawnHeart(x, y) {
-    // Simple emoji-like particle using text
-    const style = new PIXI.TextStyle({ fontSize: 22, fill: '#ff6b9d' });
-    const heart = new PIXI.Text({ text: '❤️', style });
-    heart.anchor.set(0.5);
-    heart.x = x;
-    heart.y = y;
-    heart.alpha = 1;
-    particles.addChild(heart);
+function showReaction(text) {
+  reactionEl.textContent = text;
+  reactionEl.classList.add('show');
+  clearTimeout(reactionTimeout);
+  reactionTimeout = setTimeout(() => reactionEl.classList.remove('show'), 1700);
+}
 
-    const startY = y;
-    const startTime = performance.now();
-    const duration = 900;
+function updateArousal(amount) {
+  arousal = Math.min(100, arousal + amount);
+  arousalBar.style.width = arousal + '%';
+  if (arousal < 25) statusEl.textContent = statusMessages[0];
+  else if (arousal < 50) statusEl.textContent = statusMessages[1];
+  else if (arousal < 75) statusEl.textContent = statusMessages[2];
+  else if (arousal < 95) statusEl.textContent = statusMessages[3];
+  else statusEl.textContent = statusMessages[4];
 
-    function animate(now) {
-      const t = (now - startTime) / duration;
-      if (t >= 1) {
-        particles.removeChild(heart);
-        heart.destroy();
-        return;
-      }
-      heart.y = startY - t * 70;
-      heart.alpha = 1 - t;
-      heart.scale.set(1 + t * 0.4);
-      requestAnimationFrame(animate);
+  // Warm up the light a bit
+  const t = arousal / 100;
+  keyLight.intensity = 1.1 + t * 0.4;
+  keyLight.color.setRGB(1, 0.75 + t * 0.15, 0.88 + t * 0.05);
+}
+
+function handlePointer(clientX, clientY) {
+  const now = Date.now();
+  if (now - lastTouch < 45) return;
+  lastTouch = now;
+
+  const rect = renderer.domElement.getBoundingClientRect();
+  pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+  pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+
+  raycaster.setFromCamera(pointer, camera);
+  const intersects = raycaster.intersectObject(girl);
+
+  if (intersects.length === 0) return;
+
+  const hit = intersects[0];
+  const uv = hit.uv;
+  const zone = getZoneFromUV(uv);
+
+  // Slight 3D tilt toward the touch point
+  targetRotY = (uv.x - 0.5) * 0.25;
+  targetRotX = (0.5 - uv.y) * 0.18;
+
+  // Heart effect position (approximate screen)
+  // We just play the sound + reaction
+  playHeart();
+
+  let texts = reactions[zone] || reactions.body;
+  let text = texts[Math.floor(Math.random() * texts.length)];
+
+  if (zone === 'head') {
+    playBreath(true);
+    vibrate(25);
+    updateArousal(3);
+  } else if (zone === 'breasts') {
+    playMoan(arousal > 50 ? 1.2 : 0.7);
+    vibrate([30, 40, 30]);
+    updateArousal(7);
+  } else if (zone === 'body') {
+    playBreath(false);
+    vibrate(35);
+    updateArousal(4);
+  } else if (zone === 'lower') {
+    if (arousal > 82) {
+      text = 'Я... я кончаю!! Ааах~';
+      playClimax();
+      vibrate([60, 30, 80, 30, 100]);
+    } else {
+      playMoan(1.4 + arousal / 90);
+      vibrate([40, 30, 50]);
     }
-    requestAnimationFrame(animate);
-    playHeart();
+    updateArousal(10);
   }
 
-  function handlePointer(event) {
-    const now = Date.now();
-    if (now - lastTouch < 40) return; // throttle
-    lastTouch = now;
+  showReaction(text);
 
-    const global = event.global;
-    const local = girl.toLocal(global);
-    // Approximate zone based on texture height
-    const zone = getZone(local.y + girl.texture.height * girl.anchor.y, girl.texture.height);
+  // Brief emissive flash
+  material.emissive.setHex(0x331122);
+  material.emissiveIntensity = 0.35;
+  setTimeout(() => {
+    material.emissiveIntensity = 0;
+  }, 200);
+}
 
-    spawnHeart(global.x, global.y);
+// Events
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  handlePointer(e.clientX, e.clientY);
+});
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (e.buttons) handlePointer(e.clientX, e.clientY);
+});
+renderer.domElement.addEventListener('touchstart', (e) => {
+  e.preventDefault();
+  const t = e.touches[0];
+  handlePointer(t.clientX, t.clientY);
+}, { passive: false });
+renderer.domElement.addEventListener('touchmove', (e) => {
+  e.preventDefault();
+  const t = e.touches[0];
+  handlePointer(t.clientX, t.clientY);
+}, { passive: false });
 
-    let texts = reactions[zone] || reactions.body;
-    let text = texts[Math.floor(Math.random() * texts.length)];
+// Resize
+function onResize() {
+  const w = container.clientWidth;
+  const h = container.clientHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+}
+window.addEventListener('resize', onResize);
+onResize();
 
-    if (zone === 'head') {
-      playBreath(true);
-      vibrate(25);
-      updateArousal(3);
-    } else if (zone === 'breasts') {
-      playMoan(arousal > 50 ? 1.2 : 0.7);
-      vibrate([30, 40, 30]);
-      updateArousal(7);
-    } else if (zone === 'body') {
-      playBreath(false);
-      vibrate(35);
-      updateArousal(4);
-    } else if (zone === 'lower') {
-      if (arousal > 82) {
-        text = 'Я... я кончаю!! Ааах~';
-        playClimax();
-        vibrate([60, 30, 80, 30, 100]);
-      } else {
-        playMoan(1.4 + arousal / 90);
-        vibrate([40, 30, 50]);
-      }
-      updateArousal(10);
-    }
+// Animation loop
+function animate() {
+  requestAnimationFrame(animate);
+  // Smooth rotation
+  girl.rotation.x += (targetRotX - girl.rotation.x) * 0.08;
+  girl.rotation.y += (targetRotY - girl.rotation.y) * 0.08;
+  // Slowly return to center
+  targetRotX *= 0.96;
+  targetRotY *= 0.96;
+  renderer.render(scene, camera);
+}
+animate();
 
-    showReaction(text);
+// Global buttons
+window.toggleSound = function() {
+  soundEnabled = !soundEnabled;
+  soundBtn.textContent = soundEnabled ? 'Звук: Вкл' : 'Звук: Выкл';
+  if (soundEnabled) { initAudio(); playClick(); }
+};
 
-    // Quick flash
-    colorMatrix.brightness(1.15, false);
-    setTimeout(() => {
-      const t = arousal / 100;
-      colorMatrix.brightness(1 + t * 0.08, false);
-    }, 180);
-  }
+window.resetGame = function() {
+  arousal = 0;
+  arousalBar.style.width = '0%';
+  statusEl.textContent = 'Она смотрит на тебя...';
+  reactionEl.classList.remove('show');
+  keyLight.intensity = 1.1;
+  keyLight.color.setRGB(1, 0.75, 0.88);
+  material.emissiveIntensity = 0;
+  targetRotX = 0;
+  targetRotY = 0;
+  if (soundEnabled) playClick();
+  vibrate(15);
+};
 
-  girl.on('pointerdown', handlePointer);
-  girl.on('pointermove', (e) => {
-    if (e.buttons || (e.data && e.data.buttons)) handlePointer(e);
-  });
+document.body.addEventListener('click', initAudio, { once: true });
+document.body.addEventListener('touchstart', initAudio, { once: true });
 
-  // Also support touch on the container
-  app.canvas.addEventListener('touchstart', (e) => { e.preventDefault(); }, { passive: false });
-
-  window.addEventListener('resize', () => {
-    app.renderer.resize(container.clientWidth, container.clientHeight);
-    resizeGirl();
-  });
-
-  // Global functions for buttons
-  window.toggleSound = function() {
-    soundEnabled = !soundEnabled;
-    soundBtn.textContent = soundEnabled ? 'Звук: Вкл' : 'Звук: Выкл';
-    if (soundEnabled) { initAudio(); playClick(); }
-  };
-
-  window.resetGame = function() {
-    arousal = 0;
-    arousalBar.style.width = '0%';
-    statusEl.textContent = 'Она смотрит на тебя...';
-    reactionEl.classList.remove('show');
-    colorMatrix.reset();
-    if (soundEnabled) playClick();
-    vibrate(15);
-  };
-
-  // Init audio on first interaction
-  document.body.addEventListener('click', initAudio, { once: true });
-  document.body.addEventListener('touchstart', initAudio, { once: true });
-
-  console.log('PixiJS tactile game ready');
-})();
+console.log('Three.js tactile game ready');
 </script>
 </body>
 </html>
