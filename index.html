@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, maximum-scale=1.0">
-<title>Тактильная игра — Three.js</title>
+<title>Тактильная игра — Real 3D Model</title>
 <script type="importmap">
 {
   "imports": {
@@ -27,12 +27,14 @@ body { background:#0b0b10; color:#fff; font-family:system-ui,-apple-system,sans-
 button { background:#252532; color:#fff; border:1px solid #444; padding:9px 16px; border-radius:10px; font-size:0.9rem; cursor:pointer; transition:background 0.2s; }
 button:hover { background:#353545; }
 .hint { position:absolute; top:10px; left:50%; transform:translateX(-50%); background:rgba(0,0,0,0.55); padding:5px 12px; border-radius:18px; font-size:0.8rem; color:#bbb; pointer-events:none; z-index:20; }
+.loading { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; background:#111; color:#ff9ec0; font-size:1rem; z-index:15; }
 </style>
 </head>
 <body>
 <div class="container">
-  <div class="hint">Three.js 3D • Трогай • Вибрация</div>
+  <div class="hint">Real 3D Model • Трогай • Вибрация</div>
   <div id="three-container">
+    <div class="loading" id="loading">Загрузка 3D-модели...</div>
     <div class="reaction-text" id="reaction"></div>
   </div>
   <div class="arousal-bar-container">
@@ -47,12 +49,15 @@ button:hover { background:#353545; }
 
 <script type="module">
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 const reactionEl = document.getElementById('reaction');
 const arousalBar = document.getElementById('arousalBar');
 const statusEl = document.getElementById('status');
 const soundBtn = document.getElementById('soundBtn');
 const container = document.getElementById('three-container');
+const loadingEl = document.getElementById('loading');
 
 let arousal = 0;
 let reactionTimeout = null;
@@ -60,6 +65,8 @@ let soundEnabled = true;
 let audioCtx = null;
 let lastVibrate = 0;
 let lastTouch = 0;
+let model = null;
+let mixer = null;
 
 // ===== Audio =====
 function initAudio() {
@@ -87,7 +94,6 @@ function playHeart() { playTone(115, 0.07, 'sine', 0.1); setTimeout(() => playTo
 function playClimax() { playTone(300, 0.45, 'sine', 0.14, 70); setTimeout(() => playTone(370, 0.35, 'triangle', 0.11, -90), 140); setTimeout(() => playTone(210, 0.55, 'sine', 0.09, -70), 320); }
 function playClick() { playTone(580, 0.04, 'sine', 0.05); }
 
-// ===== Haptics =====
 function vibrate(pattern) {
   if (!navigator.vibrate) return;
   const now = Date.now();
@@ -104,58 +110,53 @@ const reactions = {
 };
 const statusMessages = ["Она слегка краснеет...", "Её дыхание учащается...", "Она смотрит на тебя с желанием...", "Она уже сильно возбуждена...", "Она почти на пределе..."];
 
-// ===== Three.js Setup =====
+// ===== Three.js =====
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x111111);
 
-const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
-camera.position.set(0, 0, 2.8);
+const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100);
+camera.position.set(0, 1.0, 2.6);
 
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.setSize(container.clientWidth, container.clientHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
 container.appendChild(renderer.domElement);
 
-// Lights
-const ambient = new THREE.AmbientLight(0xffffff, 0.55);
+const ambient = new THREE.AmbientLight(0xffffff, 0.6);
 scene.add(ambient);
-const keyLight = new THREE.DirectionalLight(0xffc0e0, 1.1);
-keyLight.position.set(2, 3, 4);
+const keyLight = new THREE.DirectionalLight(0xffc0e0, 1.2);
+keyLight.position.set(2.5, 3.5, 4);
 scene.add(keyLight);
-const fillLight = new THREE.DirectionalLight(0x88aaff, 0.4);
-fillLight.position.set(-2, 1, 2);
+const fillLight = new THREE.DirectionalLight(0x88aaff, 0.45);
+fillLight.position.set(-2.5, 1.5, 2);
 scene.add(fillLight);
+const rimLight = new THREE.DirectionalLight(0xff88aa, 0.3);
+rimLight.position.set(0, 2, -3);
+scene.add(rimLight);
 
-// Character plane
-const textureLoader = new THREE.TextureLoader();
-const texture = textureLoader.load('https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=600&h=900&fit=crop', (tex) => {
-  tex.colorSpace = THREE.SRGBColorSpace;
-});
-const geometry = new THREE.PlaneGeometry(1.6, 2.4);
-const material = new THREE.MeshStandardMaterial({
-  map: texture,
-  roughness: 0.7,
-  metalness: 0.05,
-  side: THREE.FrontSide
-});
-const girl = new THREE.Mesh(geometry, material);
-scene.add(girl);
+// OrbitControls (limited)
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.minDistance = 1.8;
+controls.maxDistance = 4.5;
+controls.maxPolarAngle = Math.PI * 0.85;
+controls.target.set(0, 0.9, 0);
+controls.update();
 
-// Soft rotation target for 3D feel
-let targetRotX = 0;
-let targetRotY = 0;
-
-// Raycaster for precise touch
+// Raycaster
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 
-function getZoneFromUV(uv) {
-  // uv.y is 0 at bottom, 1 at top in Three.js Plane
-  const relY = 1 - uv.y; // flip so 0 = top (head)
-  if (relY < 0.22) return 'head';
-  if (relY < 0.48) return 'breasts';
-  if (relY < 0.68) return 'body';
+function getZoneFromPoint(point) {
+  // Approximate by height of the model (assuming standing ~1.6m)
+  const y = point.y;
+  if (y > 1.35) return 'head';
+  if (y > 1.0) return 'breasts';
+  if (y > 0.55) return 'body';
   return 'lower';
 }
 
@@ -175,15 +176,15 @@ function updateArousal(amount) {
   else if (arousal < 95) statusEl.textContent = statusMessages[3];
   else statusEl.textContent = statusMessages[4];
 
-  // Warm up the light a bit
   const t = arousal / 100;
-  keyLight.intensity = 1.1 + t * 0.4;
-  keyLight.color.setRGB(1, 0.75 + t * 0.15, 0.88 + t * 0.05);
+  keyLight.intensity = 1.2 + t * 0.5;
+  keyLight.color.setRGB(1, 0.75 + t * 0.18, 0.88 + t * 0.05);
 }
 
 function handlePointer(clientX, clientY) {
+  if (!model) return;
   const now = Date.now();
-  if (now - lastTouch < 45) return;
+  if (now - lastTouch < 50) return;
   lastTouch = now;
 
   const rect = renderer.domElement.getBoundingClientRect();
@@ -191,20 +192,13 @@ function handlePointer(clientX, clientY) {
   pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
 
   raycaster.setFromCamera(pointer, camera);
-  const intersects = raycaster.intersectObject(girl);
+  const intersects = raycaster.intersectObject(model, true);
 
   if (intersects.length === 0) return;
 
   const hit = intersects[0];
-  const uv = hit.uv;
-  const zone = getZoneFromUV(uv);
+  const zone = getZoneFromPoint(hit.point);
 
-  // Slight 3D tilt toward the touch point
-  targetRotY = (uv.x - 0.5) * 0.25;
-  targetRotX = (0.5 - uv.y) * 0.18;
-
-  // Heart effect position (approximate screen)
-  // We just play the sound + reaction
   playHeart();
 
   let texts = reactions[zone] || reactions.body;
@@ -235,34 +229,46 @@ function handlePointer(clientX, clientY) {
   }
 
   showReaction(text);
-
-  // Brief emissive flash
-  material.emissive.setHex(0x331122);
-  material.emissiveIntensity = 0.35;
-  setTimeout(() => {
-    material.emissiveIntensity = 0;
-  }, 200);
 }
 
 // Events
 renderer.domElement.addEventListener('pointerdown', (e) => {
-  handlePointer(e.clientX, e.clientY);
-});
-renderer.domElement.addEventListener('pointermove', (e) => {
-  if (e.buttons) handlePointer(e.clientX, e.clientY);
+  // Only trigger game logic if not dragging for orbit
+  if (e.button === 0) handlePointer(e.clientX, e.clientY);
 });
 renderer.domElement.addEventListener('touchstart', (e) => {
   e.preventDefault();
   const t = e.touches[0];
   handlePointer(t.clientX, t.clientY);
 }, { passive: false });
-renderer.domElement.addEventListener('touchmove', (e) => {
-  e.preventDefault();
-  const t = e.touches[0];
-  handlePointer(t.clientX, t.clientY);
-}, { passive: false });
 
-// Resize
+// Load real 3D model - Kunoichi (female)
+const loader = new GLTFLoader();
+loader.load(
+  'https://vinish-models.pages.dev/samurai-and-ninja/kunoichi.glb',
+  (gltf) => {
+    model = gltf.scene;
+    model.scale.set(1.15, 1.15, 1.15);
+    model.position.set(0, 0, 0);
+    scene.add(model);
+
+    // Play idle if available
+    if (gltf.animations && gltf.animations.length > 0) {
+      mixer = new THREE.AnimationMixer(model);
+      const idle = THREE.AnimationClip.findByName(gltf.animations, 'Idle') || gltf.animations[0];
+      if (idle) mixer.clipAction(idle).play();
+    }
+
+    loadingEl.style.display = 'none';
+    console.log('3D model loaded');
+  },
+  undefined,
+  (err) => {
+    console.error(err);
+    loadingEl.textContent = 'Ошибка загрузки модели';
+  }
+);
+
 function onResize() {
   const w = container.clientWidth;
   const h = container.clientHeight;
@@ -273,20 +279,16 @@ function onResize() {
 window.addEventListener('resize', onResize);
 onResize();
 
-// Animation loop
+const clock = new THREE.Clock();
 function animate() {
   requestAnimationFrame(animate);
-  // Smooth rotation
-  girl.rotation.x += (targetRotX - girl.rotation.x) * 0.08;
-  girl.rotation.y += (targetRotY - girl.rotation.y) * 0.08;
-  // Slowly return to center
-  targetRotX *= 0.96;
-  targetRotY *= 0.96;
+  const dt = clock.getDelta();
+  if (mixer) mixer.update(dt);
+  controls.update();
   renderer.render(scene, camera);
 }
 animate();
 
-// Global buttons
 window.toggleSound = function() {
   soundEnabled = !soundEnabled;
   soundBtn.textContent = soundEnabled ? 'Звук: Вкл' : 'Звук: Выкл';
@@ -298,11 +300,8 @@ window.resetGame = function() {
   arousalBar.style.width = '0%';
   statusEl.textContent = 'Она смотрит на тебя...';
   reactionEl.classList.remove('show');
-  keyLight.intensity = 1.1;
+  keyLight.intensity = 1.2;
   keyLight.color.setRGB(1, 0.75, 0.88);
-  material.emissiveIntensity = 0;
-  targetRotX = 0;
-  targetRotY = 0;
   if (soundEnabled) playClick();
   vibrate(15);
 };
@@ -310,7 +309,7 @@ window.resetGame = function() {
 document.body.addEventListener('click', initAudio, { once: true });
 document.body.addEventListener('touchstart', initAudio, { once: true });
 
-console.log('Three.js tactile game ready');
+console.log('Real 3D tactile game ready');
 </script>
 </body>
 </html>
