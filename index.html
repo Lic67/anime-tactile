@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Тактильная игра</title>
+<style>
+  * {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+  }
+  body {
+    background: #0d0d12;
+    color: #fff;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    overflow: hidden;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+  .container {
+    position: relative;
+    width: 100%;
+    max-width: 480px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 10px;
+  }
+  .image-wrapper {
+    position: relative;
+    width: 100%;
+    max-height: 75vh;
+    aspect-ratio: 2/3;
+    border-radius: 16px;
+    overflow: hidden;
+    box-shadow: 0 0 40px rgba(255, 100, 180, 0.25);
+    cursor: pointer;
+    touch-action: none;
+  }
+  #girl {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transition: opacity 0.25s ease;
+    pointer-events: none;
+  }
+  .reaction-text {
+    position: absolute;
+    bottom: 18%;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(0,0,0,0.65);
+    padding: 10px 20px;
+    border-radius: 30px;
+    font-size: 1.05rem;
+    text-align: center;
+    opacity: 0;
+    transition: opacity 0.3s;
+    pointer-events: none;
+    max-width: 90%;
+    backdrop-filter: blur(4px);
+    border: 1px solid rgba(255,150,200,0.3);
+  }
+  .reaction-text.show {
+    opacity: 1;
+  }
+  .arousal-bar-container {
+    width: 90%;
+    max-width: 360px;
+    margin-top: 18px;
+    background: #1a1a22;
+    border-radius: 12px;
+    height: 14px;
+    overflow: hidden;
+    border: 1px solid #333;
+  }
+  .arousal-bar {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, #ff6b9d, #ff3d7f, #ff1a5e);
+    border-radius: 12px;
+    transition: width 0.35s ease;
+  }
+  .status {
+    margin-top: 10px;
+    font-size: 0.95rem;
+    color: #ff9ec0;
+    text-align: center;
+    min-height: 1.4em;
+  }
+  .controls {
+    margin-top: 16px;
+    display: flex;
+    gap: 12px;
+  }
+  button {
+    background: #2a2a35;
+    color: #fff;
+    border: 1px solid #444;
+    padding: 10px 18px;
+    border-radius: 10px;
+    font-size: 0.95rem;
+    cursor: pointer;
+    transition: background 0.2s;
+  }
+  button:hover {
+    background: #3a3a48;
+  }
+  .hint {
+    position: absolute;
+    top: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(0,0,0,0.6);
+    padding: 6px 14px;
+    border-radius: 20px;
+    font-size: 0.85rem;
+    color: #ccc;
+    pointer-events: none;
+  }
+  .particles {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+  }
+  .heart {
+    position: absolute;
+    font-size: 22px;
+    animation: floatUp 1.1s ease-out forwards;
+    pointer-events: none;
+  }
+  @keyframes floatUp {
+    0% { opacity: 1; transform: translateY(0) scale(1); }
+    100% { opacity: 0; transform: translateY(-80px) scale(1.4); }
+  }
+</style>
+</head>
+<body>
+  <div class="container">
+    <div class="hint">Трогай её пальцем или мышкой</div>
+    <div class="image-wrapper" id="touchArea">
+      <img id="girl" src="PLACEHOLDER_BASE" alt="Anime girl">
+      <div class="particles" id="particles"></div>
+      <div class="reaction-text" id="reaction"></div>
+    </div>
+    <div class="arousal-bar-container">
+      <div class="arousal-bar" id="arousalBar"></div>
+    </div>
+    <div class="status" id="status">Она смотрит на тебя...</div>
+    <div class="controls">
+      <button onclick="resetGame()">Сбросить</button>
+    </div>
+  </div>
+<script>
+  // Full game logic will be updated
+  console.log('Game loading...');
+</script>
+</body>
+</html>
