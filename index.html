@@ -4,11 +4,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, maximum-scale=1.0">
 <title>Тактильная игра</title>
+<script src="https://cdn.jsdelivr.net/npm/tone@15.0.4/build/Tone.js"></script>
 <script type="importmap">
 {
   "imports": {
-    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
   }
 }
 </script>
@@ -31,7 +31,7 @@ button:hover { background:#353545; }
 </head>
 <body>
 <div class="container">
-  <div class="hint">Трогай • Вибрация • Звуки</div>
+  <div class="hint">Tone.js • Трогай • Вибрация</div>
   <div id="three-container">
     <div class="reaction-text" id="reaction"></div>
   </div>
@@ -57,116 +57,89 @@ const container = document.getElementById('three-container');
 let arousal = 0;
 let reactionTimeout = null;
 let soundEnabled = true;
-let audioCtx = null;
 let lastVibrate = 0;
 let lastTouch = 0;
+let toneReady = false;
 
-// ========== SOUND ENGINE ==========
-function initAudio() {
-  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-  if (audioCtx.state === 'suspended') audioCtx.resume();
+// ========== Tone.js Sound Engine ==========
+const moanSynth = new Tone.Synth({
+  oscillator: { type: 'sine' },
+  envelope: { attack: 0.08, decay: 0.3, sustain: 0.4, release: 0.6 }
+}).toDestination();
+
+const moanSynth2 = new Tone.Synth({
+  oscillator: { type: 'triangle' },
+  envelope: { attack: 0.1, decay: 0.35, sustain: 0.3, release: 0.7 }
+}).toDestination();
+
+const noise = new Tone.Noise('pink');
+const noiseFilter = new Tone.Filter(800, 'bandpass');
+const noiseGain = new Tone.Gain(0);
+noise.connect(noiseFilter);
+noiseFilter.connect(noiseGain);
+noiseGain.toDestination();
+
+const heartSynth = new Tone.MembraneSynth({
+  pitchDecay: 0.05,
+  octaves: 2,
+  oscillator: { type: 'sine' },
+  envelope: { attack: 0.001, decay: 0.2, sustain: 0, release: 0.1 }
+}).toDestination();
+
+async function ensureTone() {
+  if (toneReady) return;
+  await Tone.start();
+  toneReady = true;
+  noise.start();
 }
 
-function createNoiseBuffer(duration = 1) {
-  const sampleRate = audioCtx.sampleRate;
-  const buffer = audioCtx.createBuffer(1, sampleRate * duration, sampleRate);
-  const data = buffer.getChannelData(0);
-  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
-  return buffer;
-}
-
-function playBreathyMoan(intensity = 1, duration = 0.55) {
+function playBreathyMoan(intensity = 1) {
   if (!soundEnabled) return;
-  initAudio();
-  const t = audioCtx.currentTime;
-  const vol = 0.1 + intensity * 0.08;
+  ensureTone().then(() => {
+    const base = 150 + intensity * 50 + Math.random() * 20;
+    const dur = 0.45 + intensity * 0.25;
 
-  const osc1 = audioCtx.createOscillator();
-  const osc2 = audioCtx.createOscillator();
-  const gain = audioCtx.createGain();
-  const filter = audioCtx.createBiquadFilter();
+    moanSynth.volume.value = -12 - (1 - intensity) * 6;
+    moanSynth2.volume.value = -18 - (1 - intensity) * 4;
 
-  osc1.type = 'sine';
-  osc2.type = 'triangle';
-  const baseFreq = 155 + intensity * 60 + Math.random() * 25;
-  osc1.frequency.setValueAtTime(baseFreq, t);
-  osc1.frequency.linearRampToValueAtTime(baseFreq * 0.72, t + duration);
-  osc2.frequency.setValueAtTime(baseFreq * 1.015, t);
-  osc2.frequency.linearRampToValueAtTime(baseFreq * 0.76, t + duration);
+    moanSynth.triggerAttackRelease(base, dur);
+    moanSynth2.triggerAttackRelease(base * 1.02, dur * 1.05);
 
-  filter.type = 'lowpass';
-  filter.frequency.setValueAtTime(950 + intensity * 450, t);
-  filter.frequency.linearRampToValueAtTime(380, t + duration);
-  filter.Q.value = 1.1;
-
-  gain.gain.setValueAtTime(0, t);
-  gain.gain.linearRampToValueAtTime(vol, t + 0.05);
-  gain.gain.exponentialRampToValueAtTime(0.001, t + duration);
-
-  osc1.connect(filter);
-  osc2.connect(filter);
-  filter.connect(gain);
-  gain.connect(audioCtx.destination);
-
-  osc1.start(t);
-  osc2.start(t);
-  osc1.stop(t + duration + 0.05);
-  osc2.stop(t + duration + 0.05);
-
-  // Noise / breath layer
-  const noise = audioCtx.createBufferSource();
-  noise.buffer = createNoiseBuffer(duration + 0.1);
-  const noiseFilter = audioCtx.createBiquadFilter();
-  const noiseGain = audioCtx.createGain();
-  noiseFilter.type = 'bandpass';
-  noiseFilter.frequency.value = 650 + intensity * 250;
-  noiseFilter.Q.value = 0.65;
-  noiseGain.gain.setValueAtTime(0, t);
-  noiseGain.gain.linearRampToValueAtTime(0.04 + intensity * 0.03, t + 0.04);
-  noiseGain.gain.exponentialRampToValueAtTime(0.001, t + duration);
-  noise.connect(noiseFilter);
-  noiseFilter.connect(noiseGain);
-  noiseGain.connect(audioCtx.destination);
-  noise.start(t);
-  noise.stop(t + duration + 0.05);
+    // Noise breath layer
+    noiseFilter.frequency.value = 600 + intensity * 300;
+    noiseGain.gain.cancelScheduledValues(Tone.now());
+    noiseGain.gain.setValueAtTime(0, Tone.now());
+    noiseGain.gain.linearRampToValueAtTime(0.08 + intensity * 0.06, Tone.now() + 0.05);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, Tone.now() + dur);
+  });
 }
 
-function playSoftBreath() { playBreathyMoan(0.45, 0.42); }
-function playStrongMoan() { playBreathyMoan(1.35, 0.68); }
+function playSoftBreath() { playBreathyMoan(0.5); }
+function playStrongMoan() { playBreathyMoan(1.3); }
 function playClimaxSound() {
-  playBreathyMoan(1.7, 0.5);
-  setTimeout(() => playBreathyMoan(1.9, 0.75), 200);
-  setTimeout(() => playBreathyMoan(1.2, 0.95), 480);
+  playBreathyMoan(1.6);
+  setTimeout(() => playBreathyMoan(1.8), 220);
+  setTimeout(() => playBreathyMoan(1.2), 500);
 }
+
 function playHeart() {
   if (!soundEnabled) return;
-  initAudio();
-  const t = audioCtx.currentTime;
-  const osc = audioCtx.createOscillator();
-  const g = audioCtx.createGain();
-  osc.type = 'sine';
-  osc.frequency.setValueAtTime(115, t);
-  osc.frequency.linearRampToValueAtTime(75, t + 0.13);
-  g.gain.setValueAtTime(0.11, t);
-  g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
-  osc.connect(g);
-  g.connect(audioCtx.destination);
-  osc.start(t);
-  osc.stop(t + 0.17);
+  ensureTone().then(() => {
+    heartSynth.volume.value = -8;
+    heartSynth.triggerAttackRelease('C2', 0.15);
+  });
 }
+
 function playClick() {
   if (!soundEnabled) return;
-  initAudio();
-  const t = audioCtx.currentTime;
-  const osc = audioCtx.createOscillator();
-  const g = audioCtx.createGain();
-  osc.frequency.value = 620;
-  g.gain.setValueAtTime(0.05, t);
-  g.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
-  osc.connect(g);
-  g.connect(audioCtx.destination);
-  osc.start(t);
-  osc.stop(t + 0.06);
+  ensureTone().then(() => {
+    const click = new Tone.Synth({
+      oscillator: { type: 'sine' },
+      envelope: { attack: 0.001, decay: 0.05, sustain: 0, release: 0.05 }
+    }).toDestination();
+    click.volume.value = -18;
+    click.triggerAttackRelease(600, 0.05);
+  });
 }
 
 function vibrate(pattern) {
@@ -208,24 +181,17 @@ const fill = new THREE.DirectionalLight(0x88aaff, 0.4);
 fill.position.set(-2, 1, 2);
 scene.add(fill);
 
-// Use a reliable public anime-style image (or data URI fallback)
 const textureLoader = new THREE.TextureLoader();
 const texture = textureLoader.load(
   'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=600&h=900&fit=crop',
-  (tex) => { tex.colorSpace = THREE.SRGBColorSpace; },
-  undefined,
-  () => {
-    // Fallback solid color if image fails
-    console.log('Image load failed, using solid');
-  }
+  (tex) => { tex.colorSpace = THREE.SRGBColorSpace; }
 );
 
 const geo = new THREE.PlaneGeometry(1.55, 2.35);
 const mat = new THREE.MeshStandardMaterial({
   map: texture,
   roughness: 0.65,
-  metalness: 0.03,
-  color: 0xffffff
+  metalness: 0.03
 });
 const girl = new THREE.Mesh(geo, mat);
 scene.add(girl);
@@ -343,7 +309,7 @@ animate();
 window.toggleSound = function() {
   soundEnabled = !soundEnabled;
   soundBtn.textContent = soundEnabled ? 'Звук: Вкл' : 'Звук: Выкл';
-  if (soundEnabled) { initAudio(); playClick(); }
+  if (soundEnabled) playClick();
 };
 
 window.resetGame = function() {
@@ -359,8 +325,9 @@ window.resetGame = function() {
   vibrate(15);
 };
 
-document.body.addEventListener('click', initAudio, { once: true });
-document.body.addEventListener('touchstart', initAudio, { once: true });
+// Start Tone on first interaction
+document.body.addEventListener('click', () => ensureTone(), { once: true });
+document.body.addEventListener('touchstart', () => ensureTone(), { once: true });
 </script>
 </body>
 </html>
