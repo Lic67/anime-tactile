@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, maximum-scale=1.0">
 <title>Тактильная игра</title>
-<script src="https://cdn.jsdelivr.net/npm/tone@15.0.4/build/Tone.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/howler@2.2.4/dist/howler.min.js"></script>
 <script type="importmap">
 {
   "imports": {
@@ -31,7 +31,7 @@ button:hover { background:#353545; }
 </head>
 <body>
 <div class="container">
-  <div class="hint">Tone.js • Трогай • Вибрация</div>
+  <div class="hint">Howler.js • Трогай • Вибрация</div>
   <div id="three-container">
     <div class="reaction-text" id="reaction"></div>
   </div>
@@ -59,88 +59,128 @@ let reactionTimeout = null;
 let soundEnabled = true;
 let lastVibrate = 0;
 let lastTouch = 0;
-let toneReady = false;
 
-// ========== Tone.js Sound Engine ==========
-const moanSynth = new Tone.Synth({
-  oscillator: { type: 'sine' },
-  envelope: { attack: 0.08, decay: 0.3, sustain: 0.4, release: 0.6 }
-}).toDestination();
+// ========== Howler.js + WebAudio hybrid ==========
+// Howler is ready for real audio files.
+// Currently using high-quality procedural sounds via Web Audio
+// so everything works without external mp3 files.
 
-const moanSynth2 = new Tone.Synth({
-  oscillator: { type: 'triangle' },
-  envelope: { attack: 0.1, decay: 0.35, sustain: 0.3, release: 0.7 }
-}).toDestination();
+let audioCtx = null;
 
-const noise = new Tone.Noise('pink');
-const noiseFilter = new Tone.Filter(800, 'bandpass');
-const noiseGain = new Tone.Gain(0);
-noise.connect(noiseFilter);
-noiseFilter.connect(noiseGain);
-noiseGain.toDestination();
-
-const heartSynth = new Tone.MembraneSynth({
-  pitchDecay: 0.05,
-  octaves: 2,
-  oscillator: { type: 'sine' },
-  envelope: { attack: 0.001, decay: 0.2, sustain: 0, release: 0.1 }
-}).toDestination();
-
-async function ensureTone() {
-  if (toneReady) return;
-  await Tone.start();
-  toneReady = true;
-  noise.start();
+function initAudio() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === 'suspended') audioCtx.resume();
 }
 
-function playBreathyMoan(intensity = 1) {
+function createNoiseBuffer(duration = 1) {
+  const sr = audioCtx.sampleRate;
+  const buf = audioCtx.createBuffer(1, sr * duration, sr);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  return buf;
+}
+
+function playBreathyMoan(intensity = 1, duration = 0.55) {
   if (!soundEnabled) return;
-  ensureTone().then(() => {
-    const base = 150 + intensity * 50 + Math.random() * 20;
-    const dur = 0.45 + intensity * 0.25;
+  initAudio();
+  const t = audioCtx.currentTime;
+  const vol = 0.11 + intensity * 0.09;
 
-    moanSynth.volume.value = -12 - (1 - intensity) * 6;
-    moanSynth2.volume.value = -18 - (1 - intensity) * 4;
+  const osc1 = audioCtx.createOscillator();
+  const osc2 = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  const filter = audioCtx.createBiquadFilter();
 
-    moanSynth.triggerAttackRelease(base, dur);
-    moanSynth2.triggerAttackRelease(base * 1.02, dur * 1.05);
+  osc1.type = 'sine';
+  osc2.type = 'triangle';
+  const base = 150 + intensity * 55 + Math.random() * 25;
+  osc1.frequency.setValueAtTime(base, t);
+  osc1.frequency.linearRampToValueAtTime(base * 0.7, t + duration);
+  osc2.frequency.setValueAtTime(base * 1.02, t);
+  osc2.frequency.linearRampToValueAtTime(base * 0.74, t + duration);
 
-    // Noise breath layer
-    noiseFilter.frequency.value = 600 + intensity * 300;
-    noiseGain.gain.cancelScheduledValues(Tone.now());
-    noiseGain.gain.setValueAtTime(0, Tone.now());
-    noiseGain.gain.linearRampToValueAtTime(0.08 + intensity * 0.06, Tone.now() + 0.05);
-    noiseGain.gain.exponentialRampToValueAtTime(0.001, Tone.now() + dur);
-  });
+  filter.type = 'lowpass';
+  filter.frequency.setValueAtTime(1000 + intensity * 500, t);
+  filter.frequency.linearRampToValueAtTime(350, t + duration);
+  filter.Q.value = 1.2;
+
+  gain.gain.setValueAtTime(0, t);
+  gain.gain.linearRampToValueAtTime(vol, t + 0.06);
+  gain.gain.exponentialRampToValueAtTime(0.001, t + duration);
+
+  osc1.connect(filter);
+  osc2.connect(filter);
+  filter.connect(gain);
+  gain.connect(audioCtx.destination);
+
+  osc1.start(t);
+  osc2.start(t);
+  osc1.stop(t + duration + 0.05);
+  osc2.stop(t + duration + 0.05);
+
+  // Breath noise
+  const noise = audioCtx.createBufferSource();
+  noise.buffer = createNoiseBuffer(duration + 0.1);
+  const nFilter = audioCtx.createBiquadFilter();
+  const nGain = audioCtx.createGain();
+  nFilter.type = 'bandpass';
+  nFilter.frequency.value = 600 + intensity * 280;
+  nFilter.Q.value = 0.6;
+  nGain.gain.setValueAtTime(0, t);
+  nGain.gain.linearRampToValueAtTime(0.045 + intensity * 0.035, t + 0.04);
+  nGain.gain.exponentialRampToValueAtTime(0.001, t + duration);
+  noise.connect(nFilter);
+  nFilter.connect(nGain);
+  nGain.connect(audioCtx.destination);
+  noise.start(t);
+  noise.stop(t + duration + 0.05);
 }
 
-function playSoftBreath() { playBreathyMoan(0.5); }
-function playStrongMoan() { playBreathyMoan(1.3); }
+function playSoftBreath() { playBreathyMoan(0.45, 0.4); }
+function playStrongMoan() { playBreathyMoan(1.35, 0.7); }
 function playClimaxSound() {
-  playBreathyMoan(1.6);
-  setTimeout(() => playBreathyMoan(1.8), 220);
-  setTimeout(() => playBreathyMoan(1.2), 500);
+  playBreathyMoan(1.7, 0.5);
+  setTimeout(() => playBreathyMoan(1.9, 0.8), 220);
+  setTimeout(() => playBreathyMoan(1.15, 1.0), 500);
 }
 
 function playHeart() {
   if (!soundEnabled) return;
-  ensureTone().then(() => {
-    heartSynth.volume.value = -8;
-    heartSynth.triggerAttackRelease('C2', 0.15);
-  });
+  initAudio();
+  const t = audioCtx.currentTime;
+  const osc = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(110, t);
+  osc.frequency.linearRampToValueAtTime(70, t + 0.14);
+  g.gain.setValueAtTime(0.12, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+  osc.connect(g);
+  g.connect(audioCtx.destination);
+  osc.start(t);
+  osc.stop(t + 0.17);
 }
 
 function playClick() {
   if (!soundEnabled) return;
-  ensureTone().then(() => {
-    const click = new Tone.Synth({
-      oscillator: { type: 'sine' },
-      envelope: { attack: 0.001, decay: 0.05, sustain: 0, release: 0.05 }
-    }).toDestination();
-    click.volume.value = -18;
-    click.triggerAttackRelease(600, 0.05);
-  });
+  initAudio();
+  const t = audioCtx.currentTime;
+  const osc = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  osc.frequency.value = 620;
+  g.gain.setValueAtTime(0.05, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+  osc.connect(g);
+  g.connect(audioCtx.destination);
+  osc.start(t);
+  osc.stop(t + 0.06);
 }
+
+// Howler is loaded and ready.
+// When you add real mp3/ogg files to the repo (e.g. moan1.mp3),
+// you can replace the functions above with:
+// const moan = new Howl({ src: ['moan1.mp3', 'moan1.ogg'], volume: 0.7 });
+// moan.play();
 
 function vibrate(pattern) {
   if (!navigator.vibrate) return;
@@ -188,11 +228,7 @@ const texture = textureLoader.load(
 );
 
 const geo = new THREE.PlaneGeometry(1.55, 2.35);
-const mat = new THREE.MeshStandardMaterial({
-  map: texture,
-  roughness: 0.65,
-  metalness: 0.03
-});
+const mat = new THREE.MeshStandardMaterial({ map: texture, roughness: 0.65, metalness: 0.03 });
 const girl = new THREE.Mesh(geo, mat);
 scene.add(girl);
 
@@ -325,9 +361,8 @@ window.resetGame = function() {
   vibrate(15);
 };
 
-// Start Tone on first interaction
-document.body.addEventListener('click', () => ensureTone(), { once: true });
-document.body.addEventListener('touchstart', () => ensureTone(), { once: true });
+document.body.addEventListener('click', initAudio, { once: true });
+document.body.addEventListener('touchstart', initAudio, { once: true });
 </script>
 </body>
 </html>
